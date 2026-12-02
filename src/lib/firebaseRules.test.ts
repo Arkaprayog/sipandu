@@ -551,7 +551,8 @@ test('modul Pendampingan dan Direct Message yang dipensiunkan menolak seluruh ak
     await assertFails(setDoc(doc(firestore, 'fieldVisits', 'new-visit'), {
       id: 'new-visit', ppksId: 'ppks-demo', visitDate: '2026-12-02',
     }));
-        await assertFails(setDoc(doc(firestore, 'conversations', 'ppks-demo', 'messages', 'new-message'), {
+    await assertFails(getDoc(doc(firestore, 'conversations', 'ppks-demo')));
+    await assertFails(setDoc(doc(firestore, 'conversations', 'ppks-demo', 'messages', 'new-message'), {
       senderUid: 'retired-client', body: 'Pesan baru', type: 'text', createdAt: serverTimestamp(),
     }));
   }
@@ -576,9 +577,6 @@ test('Akun anggota hanya memiliki profil sendiri dan tidak dapat membaca data st
   await assertFails(getDoc(doc(firestore, 'staffLetters', 'letter-001')));
   await assertFails(getDoc(doc(firestore, 'ppksServiceStatus', 'ppks-demo')));
   await assertFails(getDoc(doc(firestore, 'ppksServiceEvents', 'event-001')));
-  await assertFails(getDoc(doc(firestore, 'fieldVisits', 'visit-001')));
-  await assertFails(getDoc(doc(firestore, 'conversations', 'ppks-demo')));
-  await assertFails(getDocs(collection(firestore, 'conversations', 'ppks-demo', 'messages')));
 
   const ownProfile = doc(firestore, 'userProfiles', 'basic-member-001');
   await assertSucceeds(setDoc(ownProfile, {
