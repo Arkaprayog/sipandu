@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { activateVerifiedTeamMember } from './teamRegistration';
+import { activateVerifiedTeamMember, registerSelfServiceMember } from './teamRegistration';
 
 function fakeUser() {
   const calls: boolean[] = [];
@@ -83,5 +83,40 @@ test('activation diagnostics never convert an unavailable IAM check into success
   try {
     await assert.rejects(() => activateVerifiedTeamMember(fake.user), /belum dapat dipastikan/);
     assert.deepEqual(fake.calls, [true, true]);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+
+test('self-service registration records a pending email using the authenticated Firebase identity', async () => {
+  const originalFetch = globalThis.fetch;
+  const fake = fakeUser();
+  const requests: Array<{ url: string; init?: RequestInit }> = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    requests.push({ url: String(input), init });
+    return new Response(JSON.stringify({ ok: true, status: 'pending_email' }), { status: 202 });
+  }) as typeof fetch;
+  try {
+    await registerSelfServiceMember(fake.user);
+    assert.equal(requests.length, 1);
+    assert.ok(requests[0].url.endsWith('/register'));
+    assert.equal(requests[0].init?.method, 'POST');
+    assert.equal(new Headers(requests[0].init?.headers).get('Authorization'), 'Bearer firebase-id-token');
+    assert.deepEqual(JSON.parse(String(requests[0].init?.body)), {});
+    assert.deepEqual(fake.calls, [true]);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('self-service registration does not hide a Worker rejection', async () => {
+  const originalFetch = globalThis.fetch;
+  const fake = fakeUser();
+  globalThis.fetch = (async () =>
+    new Response(JSON.stringify({ ok: false, message: 'Akun dinonaktifkan.' }), { status: 403 })
+  ) as typeof fetch;
+  try {
+    await registerSelfServiceMember(fake.user);
+    assert.fail('Expected the Worker rejection to propagate.');
+  } catch (error) {
+    assert.match(error instanceof Error ? error.message : '', /Akun dinonaktifkan/);
+    assert.deepEqual(fake.calls, [true]);
   } finally { globalThis.fetch = originalFetch; }
 });
