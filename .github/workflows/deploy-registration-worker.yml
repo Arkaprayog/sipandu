@@ -1,6 +1,10 @@
 name: Deploy SIPANDU Registration Worker
 
 on:
+  pull_request:
+    paths:
+      - "registration-worker/**"
+      - ".github/workflows/deploy-registration-worker.yml"
   push:
     paths:
       - "registration-worker/**"
