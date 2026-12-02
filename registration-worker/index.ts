@@ -988,3 +988,27 @@ export default {
 };
 
 
+
+/**
+ * Compatibility-only Durable Object export for the namespace created by the
+ * retired facial-check flow. No application route binds to or invokes it.
+ * Keep the class and binding until an explicitly approved data-retirement
+ * migration can safely remove the legacy namespace.
+ */
+export class LivenessChallengeStore {
+  constructor(_state: unknown, _env?: unknown) {}
+
+  async fetch(_request: Request): Promise<Response> {
+    return new Response(JSON.stringify({
+      ok: false,
+      code: 'FEATURE_RETIRED',
+      message: 'Fitur pemeriksaan wajah SIPANDU sudah dihentikan.',
+    }), {
+      status: 410,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+      },
+    });
+  }
+}
