@@ -538,223 +538,24 @@ test('Profil anggota hanya dapat dibaca dan diubah oleh pemilik UID serta tidak 
   }));
 });
 
-test('field visit documents are scoped to the assigned pendamping and immutable', async () => {
-  const own = environment.authenticatedContext(PENDAMPING_UID, { role: 'pendamping' }).firestore();
-  const other = environment.authenticatedContext('pendamping-002', { role: 'pendamping' }).firestore();
-  const record = {
-    id: 'visit-001', ppksId: 'ppks-demo', visitDate: '2026-11-09',
-    visitType: 'pendampingan-sosial', outcome: 'selesai',
-    summary: 'Kunjungan dilakukan dan tindak lanjut disepakati.',
-    nextAction: 'Koordinasi jadwal berikutnya.', followUpAt: '2026-11-12',
-    assignedToUid: PENDAMPING_UID, createdByUid: PENDAMPING_UID,
-    createdAt: serverTimestamp(),
-  };
-  const visit = doc(own, 'fieldVisits', 'visit-001');
-  await assertSucceeds(setDoc(visit, record));
-  await assertSucceeds(getDoc(visit));
-  await assertFails(getDoc(doc(other, 'fieldVisits', 'visit-001')));
-  await assertFails(updateDoc(visit, { summary: 'Catatan diubah' }));
-  await assertFails(deleteDoc(visit));
-  await assertFails(setDoc(doc(own, 'fieldVisits', 'visit-spoof'), {
-    ...record, id: 'visit-spoof', assignedToUid: 'pendamping-002',
-  }));
+test('modul Pendampingan dan Direct Message yang dipensiunkan menolak seluruh akses klien', async () => {
+  const clients = [
+    environment.authenticatedContext('retired-owner', { role: 'owner' }).firestore(),
+    environment.authenticatedContext('retired-supervisor', { role: 'supervisor' }).firestore(),
+    environment.authenticatedContext(PENDAMPING_UID, { role: 'pendamping' }).firestore(),
+    environment.authenticatedContext('retired-respondent', { role: 'responden', ppksId: 'ppks-demo' }).firestore(),
+  ];
+
+  for (const firestore of clients) {
+    await assertFails(getDoc(doc(firestore, 'fieldVisits', 'legacy-visit')));
+    await assertFails(setDoc(doc(firestore, 'fieldVisits', 'new-visit'), {
+      id: 'new-visit', ppksId: 'ppks-demo', visitDate: '2026-12-02',
+    }));
+        await assertFails(setDoc(doc(firestore, 'conversations', 'ppks-demo', 'messages', 'new-message'), {
+      senderUid: 'retired-client', body: 'Pesan baru', type: 'text', createdAt: serverTimestamp(),
+    }));
+  }
 });
-
-
-test('Direct Message membatasi percakapan ke petugas yang ditugaskan dan akun responden yang terikat', async () => {
-  await environment.withSecurityRulesDisabled(async (context) => {
-    const firestore = context.firestore();
-    await setDoc(doc(firestore, 'ppksServiceStatus', 'ppks-demo'), {
-      ppksId: 'ppks-demo',
-      assignedToUid: PENDAMPING_UID,
-    });
-    await setDoc(doc(firestore, 'ppksServiceStatus', 'ppks-other'), {
-      ppksId: 'ppks-other',
-      assignedToUid: 'pendamping-002',
-    });
-  });
-
-  const owner = environment.authenticatedContext('owner-001', {
-    role: 'owner',
-  }).firestore();
-  await assertSucceeds(setDoc(doc(owner, 'conversations', 'ppks-demo'), {
-    respondentId: 'ppks-demo',
-    assignedStaffUids: [PENDAMPING_UID],
-    createdAt: serverTimestamp(),
-  }));
-  await assertSucceeds(setDoc(doc(owner, 'conversations', 'ppks-other'), {
-    respondentId: 'ppks-other',
-    assignedStaffUids: ['pendamping-002'],
-    createdAt: serverTimestamp(),
-  }));
-
-  const assignedPendamping = environment.authenticatedContext(PENDAMPING_UID, {
-    role: 'pendamping',
-  }).firestore();
-  await assertSucceeds(getDoc(doc(assignedPendamping, 'conversations', 'ppks-demo')));
-  await assertSucceeds(setDoc(doc(assignedPendamping, 'conversations', 'ppks-demo', 'messages', 'staff-message'), {
-    senderUid: PENDAMPING_UID,
-    body: 'Halo, saya pendamping SIPANDU.',
-    type: 'text',
-    createdAt: serverTimestamp(),
-  }));
-  await assertFails(getDoc(doc(assignedPendamping, 'conversations', 'ppks-other')));
-  await assertFails(setDoc(doc(assignedPendamping, 'conversations', 'ppks-other', 'messages', 'blocked-message'), {
-    senderUid: PENDAMPING_UID,
-    body: 'Pesan yang tidak boleh terkirim.',
-    type: 'text',
-    createdAt: serverTimestamp(),
-  }));
-
-  const respondent = environment.authenticatedContext('respondent-001', {
-    role: 'responden',
-    ppksId: 'ppks-demo',
-  }).firestore();
-  await assertSucceeds(getDoc(doc(respondent, 'conversations', 'ppks-demo')));
-  await assertSucceeds(getDocs(collection(respondent, 'conversations', 'ppks-demo', 'messages')));
-  await assertSucceeds(setDoc(doc(respondent, 'conversations', 'ppks-demo', 'messages', 'respondent-message'), {
-    senderUid: 'respondent-001',
-    body: 'Terima kasih atas informasinya.',
-    type: 'text',
-    createdAt: serverTimestamp(),
-  }));
-  await assertFails(getDoc(doc(respondent, 'conversations', 'ppks-other')));
-  await assertFails(getDocs(collection(respondent, 'conversations', 'ppks-other', 'messages')));
-  await assertFails(setDoc(doc(respondent, 'conversations', 'ppks-other', 'messages', 'cross-message'), {
-    senderUid: 'respondent-001',
-    body: 'Tidak boleh mengirim ke akun lain.',
-    type: 'text',
-    createdAt: serverTimestamp(),
-  }));
-  await assertFails(setDoc(doc(respondent, 'conversations', 'ppks-other'), {
-    respondentId: 'ppks-other',
-    assignedStaffUids: [],
-    createdAt: serverTimestamp(),
-  }));
-
-  await assertFails(updateDoc(doc(assignedPendamping, 'conversations', 'ppks-demo', 'messages', 'staff-message'), {
-    body: 'Pesan tidak boleh diubah.',
-  }));
-  await assertFails(deleteDoc(doc(assignedPendamping, 'conversations', 'ppks-demo', 'messages', 'staff-message')));
-  await assertFails(setDoc(doc(assignedPendamping, 'conversations', 'ppks-demo', 'messages', 'forged-sender'), {
-    senderUid: 'another-uid',
-    body: 'Impersonation attempt.',
-    type: 'text',
-    createdAt: serverTimestamp(),
-  }));
-  await assertFails(setDoc(doc(assignedPendamping, 'conversations', 'ppks-demo', 'messages', 'oversized'), {
-    senderUid: PENDAMPING_UID,
-    body: 'x'.repeat(4001),
-    type: 'text',
-    createdAt: serverTimestamp(),
-  }));
-
-  const outsider = environment.authenticatedContext('outsider-002').firestore();
-  await assertFails(getDoc(doc(outsider, 'conversations', 'ppks-demo')));
-  await assertFails(getDocs(collection(outsider, 'conversations', 'ppks-demo', 'messages')));
-});
-
-test('Direct Message hanya dapat dibuat oleh petugas yang memiliki akses PPKS', async () => {
-  await environment.withSecurityRulesDisabled(async (context) => {
-    await setDoc(doc(context.firestore(), 'ppksServiceStatus', 'assigned-new'), {
-      ppksId: 'assigned-new',
-      assignedToUid: PENDAMPING_UID,
-    });
-  });
-
-  const assignedPendamping = environment.authenticatedContext(PENDAMPING_UID, {
-    role: 'pendamping',
-  }).firestore();
-  await assertSucceeds(setDoc(doc(assignedPendamping, 'conversations', 'assigned-new'), {
-    respondentId: 'assigned-new',
-    assignedStaffUids: [PENDAMPING_UID],
-    createdAt: serverTimestamp(),
-  }));
-
-  const wrongPendamping = environment.authenticatedContext('pendamping-002', {
-    role: 'pendamping',
-  }).firestore();
-  await assertFails(setDoc(doc(wrongPendamping, 'conversations', 'assigned-new'), {
-    respondentId: 'assigned-new',
-    assignedStaffUids: ['pendamping-002'],
-    createdAt: serverTimestamp(),
-  }));
-
-  await assertFails(setDoc(doc(assignedPendamping, 'conversations', 'forged-assignment'), {
-    respondentId: 'forged-assignment',
-    assignedStaffUids: [PENDAMPING_UID],
-    createdAt: serverTimestamp(),
-  }));
-});
-
-
-test('Responden dapat memulai hanya percakapan dengan ID PPKS pada custom claim', async () => {
-  await environment.withSecurityRulesDisabled(async (context) => {
-    await setDoc(doc(context.firestore(), 'ppksServiceStatus', 'respondent-start'), {
-      ppksId: 'respondent-start',
-      assignedToUid: PENDAMPING_UID,
-    });
-  });
-
-  const respondent = environment.authenticatedContext('respondent-start-uid', {
-    role: 'responden',
-    ppksId: 'respondent-start',
-  }).firestore();
-
-  await assertSucceeds(setDoc(doc(respondent, 'conversations', 'respondent-start'), {
-    respondentId: 'respondent-start',
-    assignedStaffUids: [],
-    createdAt: serverTimestamp(),
-  }));
-  await assertSucceeds(setDoc(doc(respondent, 'conversations', 'respondent-start', 'messages', 'first-message'), {
-    senderUid: 'respondent-start-uid',
-    body: 'Saya ingin menghubungi pendamping.',
-    type: 'text',
-    createdAt: serverTimestamp(),
-  }));
-  await assertFails(updateDoc(doc(respondent, 'conversations', 'respondent-start'), {
-    assignedStaffUids: [PENDAMPING_UID],
-  }));
-});
-
-
-test('Pendamping can create a field visit only with ISO-formatted calendar date fields', async () => {
-  const firestore = environment.authenticatedContext(PENDAMPING_UID, {
-    role: 'pendamping',
-  }).firestore();
-
-  const baseVisit = {
-    ppksId: 'ppks-demo',
-    visitType: 'kunjungan-rumah',
-    outcome: 'selesai',
-    summary: 'Kunjungan rumah terlaksana',
-    nextAction: '',
-    followUpAt: '',
-    assignedToUid: PENDAMPING_UID,
-    createdByUid: PENDAMPING_UID,
-    createdAt: serverTimestamp(),
-  };
-
-  await assertSucceeds(setDoc(doc(firestore, 'fieldVisits', 'visit-valid-date'), {
-    ...baseVisit,
-    id: 'visit-valid-date',
-    visitDate: '2026-11-12',
-  }));
-
-  await assertFails(setDoc(doc(firestore, 'fieldVisits', 'visit-invalid-date'), {
-    ...baseVisit,
-    id: 'visit-invalid-date',
-    visitDate: '12/11/2026',
-  }));
-
-  await assertFails(setDoc(doc(firestore, 'fieldVisits', 'visit-invalid-follow-up'), {
-    ...baseVisit,
-    id: 'visit-invalid-follow-up',
-    visitDate: '2026-11-12',
-    followUpAt: '2026-1-2',
-  }));
-});
-
 
 test('Akun anggota hanya memiliki profil sendiri dan tidak dapat membaca data staf atau responden', async () => {
   const memberContext = environment.authenticatedContext('basic-member-001', {
@@ -778,12 +579,6 @@ test('Akun anggota hanya memiliki profil sendiri dan tidak dapat membaca data st
   await assertFails(getDoc(doc(firestore, 'fieldVisits', 'visit-001')));
   await assertFails(getDoc(doc(firestore, 'conversations', 'ppks-demo')));
   await assertFails(getDocs(collection(firestore, 'conversations', 'ppks-demo', 'messages')));
-  await assertFails(setDoc(doc(firestore, 'conversations', 'ppks-demo', 'messages', 'forged-message'), {
-    senderUid: 'basic-member-001',
-    body: 'Anggota tidak boleh mengirim pesan staf ke responden.',
-    type: 'text',
-    createdAt: serverTimestamp(),
-  }));
 
   const ownProfile = doc(firestore, 'userProfiles', 'basic-member-001');
   await assertSucceeds(setDoc(ownProfile, {
