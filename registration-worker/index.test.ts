@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import worker, { missingActivationConfiguration, parseJson } from './index.ts';
+import worker, { LivenessChallengeStore, missingActivationConfiguration, parseJson } from './index.ts';
 
 function streamedJsonRequest(value: string): Request {
   const bytes = new TextEncoder().encode(value);
@@ -967,3 +967,12 @@ test('activation diagnostics clearly reports when Firebase role permission is ab
 });
 
 
+
+
+test('retired facial-check Durable Object compatibility export is inert', async () => {
+  const legacy = new LivenessChallengeStore({} as never);
+  const response = await legacy.fetch(new Request('https://legacy-do.internal/'));
+  assert.equal(response.status, 410);
+  const result = await response.json() as { code?: string };
+  assert.equal(result.code, 'FEATURE_RETIRED');
+});
