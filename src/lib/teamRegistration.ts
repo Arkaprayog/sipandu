@@ -55,6 +55,18 @@ function explainActivationFailure(original: unknown, diagnostics: ApiResponse | 
 }
 
 /**
+ * Records open self-service registration after Firebase creates the identity.
+ * The Worker validates the Firebase token, UID, account state, and role before
+ * writing the pending-email record. Email ownership is verified separately.
+ */
+export async function registerSelfServiceMember(user: User): Promise<void> {
+  const result = await requestJson('/register', user);
+  if (result.ok !== true || result.status !== 'pending_email') {
+    throw new Error(result.message || 'Pendaftaran akun SIPANDU belum berhasil dicatat.');
+  }
+}
+
+/**
  * Activates a Firebase account only after Firebase confirms its email and
  * the Worker verifies the matching self-registration record. The Worker
  * issues the least-privilege anggota role; clients cannot select a role.

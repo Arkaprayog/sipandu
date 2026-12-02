@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import worker, { LivenessChallengeStore, missingActivationConfiguration, parseJson } from './index.ts';
+import worker, { missingActivationConfiguration, parseJson } from './index.ts';
 
 function streamedJsonRequest(value: string): Request {
   const bytes = new TextEncoder().encode(value);
@@ -432,7 +432,7 @@ test('does not restore an invitation before Firebase email verification', async 
 });
 
 
-test('registration accepts a Firebase identity token without a team code when one-time liveness proof is valid', async () => {
+test('registration accepts an authenticated Firebase identity without a camera check', async () => {
   const originalFetch = globalThis.fetch;
   const writes: Array<{ key: string; value: string; expirationTtl?: number }> = [];
   const kv = {
@@ -441,28 +441,6 @@ test('registration accepts a Firebase identity token without a team code when on
       writes.push({ key, value, expirationTtl: options?.expirationTtl });
     },
     delete: async (_key: string) => undefined,
-  };
-  const challengeId = '11111111-1111-4111-8111-111111111111';
-  const proofToken = '22222222-2222-4222-8222-222222222222';
-  const livenessRecord = {
-    status: 'passed',
-    confidence: 98.5,
-    proofExpiresAt: Date.now() + 5 * 60 * 1000,
-    consentVersion: '2026-11-16-v1',
-    consentAcceptedAt: Date.now() - 60_000,
-  };
-  const livenessNamespace = {
-    idFromName: (name: string) => name,
-    get: (_id: unknown) => ({
-      fetch: async (request: Request) => {
-        const body = await request.json() as { proofToken?: string };
-        const valid = new URL(request.url).pathname === '/consume-proof' && body.proofToken === proofToken;
-        return new Response(JSON.stringify(valid ? { ok: true, record: livenessRecord } : { ok: false }), {
-          status: valid ? 200 : 409,
-          headers: { 'Content-Type': 'application/json' },
-        });
-      },
-    }),
   };
   globalThis.fetch = (async () => new Response(JSON.stringify({
     users: [{ localId: 'firebase-uid-new-member', email: 'member@example.test', emailVerified: false }],
@@ -475,49 +453,6 @@ test('registration accepts a Firebase identity token without a team code when on
         Authorization: 'Bearer firebase-id-token',
         'CF-Connecting-IP': '192.0.2.82',
       },
-      body: JSON.stringify({ livenessProofToken: `${challengeId}.${proofToken}` }),
-    }), {
-      FIREBASE_AUTH_API_KEY: 'test-worker-secret-api-key',
-      FIREBASE_PROJECT_ID: 'gen-lang-client-0197631978',
-      FIREBASE_SERVICE_ACCOUNT_JSON: '{"project_id":"gen-lang-client-0197631978","client_email":"test@example.iam.gserviceaccount.com","private_key":"test"}',
-      PENDING_REGISTRATIONS: kv,
-      LIVENESS_CHALLENGES: livenessNamespace,
-    });
-    assert.equal(response.status, 202);
-    const result = await response.json() as { ok?: boolean; status?: string };
-    assert.equal(result.status, 'pending_email');
-    const invitation = writes.find((entry) => entry.key === 'pending:firebase-uid-new-member');
-    assert.ok(invitation);
-    const saved = JSON.parse(invitation.value);
-    assert.equal(saved.status, 'pending_email');
-    assert.equal(saved.registrationMode, 'self-service');
-    assert.equal(saved.liveness.provider, 'amazon-rekognition-face-liveness');
-    assert.equal(saved.liveness.status, 'passed');
-    assert.equal(invitation.expirationTtl, 30 * 24 * 60 * 60);
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-});
-
-test('registration rejects a new Firebase identity without liveness proof', async () => {
-  const originalFetch = globalThis.fetch;
-  const writes: string[] = [];
-  const kv = {
-    get: async (_key: string) => null,
-    put: async (key: string) => { writes.push(key); },
-    delete: async (_key: string) => undefined,
-  };
-  globalThis.fetch = (async () => new Response(JSON.stringify({
-    users: [{ localId: 'firebase-uid-no-liveness', email: 'no-liveness@example.test', emailVerified: false }],
-  }), { status: 200, headers: { 'Content-Type': 'application/json' } })) as typeof fetch;
-  try {
-    const response = await worker.fetch(new Request('https://sipandu-registration.test/register', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: 'Bearer firebase-id-token',
-        'CF-Connecting-IP': '192.0.2.83',
-      },
       body: JSON.stringify({}),
     }), {
       FIREBASE_AUTH_API_KEY: 'test-worker-secret-api-key',
@@ -525,15 +460,53 @@ test('registration rejects a new Firebase identity without liveness proof', asyn
       FIREBASE_SERVICE_ACCOUNT_JSON: '{"project_id":"gen-lang-client-0197631978","client_email":"test@example.iam.gserviceaccount.com","private_key":"test"}',
       PENDING_REGISTRATIONS: kv,
     });
-    assert.equal(response.status, 403);
-    const result = await response.json() as { code?: string };
-    assert.equal(result.code, 'LIVENESS_REQUIRED');
-    assert.deepEqual(writes.filter((key) => key.startsWith('pending:')), []);
+    assert.equal(response.status, 202);
+    const result = await response.json() as { ok?: boolean; status?: string };
+    assert.equal(result.status, 'pending_email');
+    const record = writes.find((entry) => entry.key === 'pending:firebase-uid-new-member');
+    assert.ok(record);
+    const saved = JSON.parse(record.value);
+    assert.equal(saved.status, 'pending_email');
+    assert.equal(saved.registrationMode, 'self-service');
+    assert.deepEqual(Object.keys(saved).sort(), ['createdAt', 'email', 'name', 'registrationMode', 'status', 'uid', 'updatedAt'].sort());
+    assert.equal(record.expirationTtl, 30 * 24 * 60 * 60);
   } finally {
     globalThis.fetch = originalFetch;
   }
 });
 
+test('registration rejects a malformed request body before recording a pending member', async () => {
+  const originalFetch = globalThis.fetch;
+  const pendingWrites: string[] = [];
+  const kv = {
+    get: async (_key: string) => null,
+    put: async (key: string) => { if (key.startsWith('pending:')) pendingWrites.push(key); },
+    delete: async (_key: string) => undefined,
+  };
+  globalThis.fetch = (async () => new Response(JSON.stringify({
+    users: [{ localId: 'firebase-uid-malformed', email: 'malformed@example.test', emailVerified: false }],
+  }), { status: 200, headers: { 'Content-Type': 'application/json' } })) as typeof fetch;
+  try {
+    const response = await worker.fetch(new Request('https://sipandu-registration.test/register', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'text/plain',
+        Authorization: 'Bearer firebase-id-token',
+        'CF-Connecting-IP': '192.0.2.83',
+      },
+      body: '{}',
+    }), {
+      FIREBASE_AUTH_API_KEY: 'test-worker-secret-api-key',
+      FIREBASE_PROJECT_ID: 'gen-lang-client-0197631978',
+      FIREBASE_SERVICE_ACCOUNT_JSON: '{"project_id":"gen-lang-client-0197631978","client_email":"test@example.iam.gserviceaccount.com","private_key":"test"}',
+      PENDING_REGISTRATIONS: kv,
+    });
+    assert.equal(response.status, 400);
+    assert.deepEqual(pendingWrites, []);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
 
 
 test('does not let every Supervisor approve new registrations by default', async () => {
@@ -994,193 +967,3 @@ test('activation diagnostics clearly reports when Firebase role permission is ab
 });
 
 
-test('liveness Durable Object binds challenges to one UID and rejects proof replay', async () => {
-  const values = new Map<string, unknown>();
-  const storage = {
-    get: async <T = unknown>(key: string) => values.get(key) as T | undefined,
-    put: async <T = unknown>(key: string, value: T) => { values.set(key, structuredClone(value)); },
-    delete: async (key: string) => values.delete(key),
-    setAlarm: async (scheduledTime: number) => { scheduledAlarm = scheduledTime; },
-    deleteAlarm: async () => undefined,
-  };
-  const store = new LivenessChallengeStore({ storage } as never);
-  const challengeId = '11111111-1111-4111-8111-111111111111';
-  const proofToken = '22222222-2222-4222-8222-222222222222';
-  const uid = 'firebase-uid-liveness-test';
-  const now = Date.now();
-  let scheduledAlarm = 0;
-
-  const request = (action: string, body: Record<string, unknown>) => store.fetch(new Request(
-    `https://liveness-challenge.internal/${action}`,
-    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
-  ));
-
-  let response = await request('create', {
-    challengeId,
-    uid,
-    sessionId: 'aws-liveness-session-too-long',
-    consentVersion: '2026-11-16-v1',
-    consentAcceptedAt: now,
-    createdAt: now,
-    expiresAt: now + 4 * 60 * 1000,
-  });
-  assert.equal(response.status, 400, 'challenge must not outlive the AWS three-minute SessionId');
-
-  response = await request('create', {
-    challengeId,
-    uid,
-    sessionId: 'aws-liveness-session',
-    consentVersion: '2026-11-16-v1',
-    consentAcceptedAt: now,
-    createdAt: now,
-    expiresAt: now + 2 * 60 * 1000,
-  });
-  assert.equal(response.status, 200);
-  response = await request('create', {
-    challengeId,
-    uid,
-    sessionId: 'second-session',
-    consentVersion: '2026-11-16-v1',
-    createdAt: now,
-    expiresAt: now + 2 * 60 * 1000,
-  });
-  assert.equal(response.status, 409);
-
-  response = await request('credentials', { uid: 'different-firebase-uid' });
-  assert.equal(response.status, 403);
-  response = await request('credentials', { uid });
-  assert.equal(response.status, 200);
-  response = await request('credentials', { uid });
-  assert.equal(response.status, 409);
-
-  response = await request('verify-start', { uid });
-  assert.equal(response.status, 200);
-  response = await request('verify-complete', {
-    passed: true,
-    proofToken,
-    proofExpiresAt: Date.now() + 5 * 60 * 1000,
-    confidence: 98.5,
-  });
-  assert.equal(response.status, 403);
-  const proofExpiresAt = Date.now() + 5 * 60 * 1000;
-  response = await request('verify-complete', {
-    uid,
-    passed: true,
-    proofToken,
-    proofExpiresAt,
-    confidence: 98.5,
-  });
-  assert.equal(response.status, 200);
-  const passedRecord = values.get('record') as { expiresAt: number; proofExpiresAt: number };
-  assert.equal(passedRecord.expiresAt, proofExpiresAt, 'proof record must outlive the AWS SessionId');
-  assert.equal(scheduledAlarm, proofExpiresAt, 'cleanup alarm must follow proof expiry');
-
-  response = await request('consume-proof', { uid, proofToken: 'wrong-proof-token' });
-  assert.equal(response.status, 409);
-  response = await request('consume-proof', { uid, proofToken });
-  assert.equal(response.status, 200);
-  response = await request('consume-proof', { uid, proofToken });
-  assert.equal(response.status, 404);
-  assert.equal(values.has('record'), false);
-});
-
-
-test('login liveness proof can only be consumed by an active SIPANDU account', async () => {
-  const originalFetch = globalThis.fetch;
-  let role: string | undefined = 'anggota';
-  let consumeCalls = 0;
-  const uid = 'firebase-uid-active-liveness';
-  const kvValues = new Map<string, string>();
-  const kv = {
-    get: async (key: string) => kvValues.get(key) || null,
-    put: async (key: string, value: string) => { kvValues.set(key, value); },
-    delete: async (key: string) => { kvValues.delete(key); },
-  };
-  const namespace = {
-    idFromName: (name: string) => name,
-    get: (_id: unknown) => ({
-      fetch: async (request: Request) => {
-        assert.equal(new URL(request.url).pathname, '/consume-proof');
-        const body = await request.json() as { uid?: string; proofToken?: string; purpose?: string };
-        assert.equal(body.uid, uid);
-        assert.equal(body.purpose, 'login');
-        assert.equal(body.proofToken, '22222222-2222-4222-8222-222222222222');
-        consumeCalls += 1;
-        return new Response(JSON.stringify({
-          ok: true,
-          record: { status: 'passed', purpose: 'login', uid },
-        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
-      },
-    }),
-  };
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
-    assert.match(String(input), /accounts:lookup\?key=/);
-    return new Response(JSON.stringify({ users: [{
-      localId: uid,
-      email: 'member@example.test',
-      emailVerified: true,
-      disabled: false,
-      customAttributes: JSON.stringify(role ? { role } : {}),
-    }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
-  }) as typeof fetch;
-
-  const makeRequest = () => new Request('https://sipandu-registration.test/liveness/login/consume', {
-    method: 'POST',
-    headers: {
-      Origin: 'https://sipanduodhiv.my.id',
-      'Content-Type': 'application/json',
-      Authorization: 'Bearer active-user-id-token',
-      'CF-Connecting-IP': '192.0.2.122',
-    },
-    body: JSON.stringify({
-      proofToken: '11111111-1111-4111-8111-111111111111.22222222-2222-4222-8222-222222222222',
-    }),
-  });
-
-  try {
-    const env = {
-      FIREBASE_AUTH_API_KEY: 'test-worker-secret-api-key',
-      PENDING_REGISTRATIONS: kv,
-      LIVENESS_CHALLENGES: namespace,
-    };
-    let response = await worker.fetch(makeRequest(), env);
-    assert.equal(response.status, 200);
-    assert.equal((await response.json() as { status?: string }).status, 'verified');
-    assert.equal(consumeCalls, 1);
-
-    role = undefined;
-    response = await worker.fetch(makeRequest(), env);
-    assert.equal(response.status, 401);
-    assert.equal(consumeCalls, 1, 'an account without an active SIPANDU role must not consume a proof');
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-});
-
-test('liveness challenge purpose cannot be changed between registration and login', async () => {
-  const values = new Map<string, unknown>();
-  const storage = {
-    get: async <T = unknown>(key: string) => values.get(key) as T | undefined,
-    put: async <T = unknown>(key: string, value: T) => { values.set(key, structuredClone(value)); },
-    delete: async (key: string) => values.delete(key),
-    setAlarm: async (_scheduledTime: number) => undefined,
-    deleteAlarm: async () => undefined,
-  };
-  const store = new LivenessChallengeStore({ storage } as never);
-  const challengeId = '33333333-3333-4333-8333-333333333333';
-  const uid = 'firebase-uid-purpose-test';
-  const request = (action: string, body: Record<string, unknown>) => store.fetch(new Request(
-    `https://liveness-challenge.internal/${action}`,
-    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
-  ));
-
-  let response = await request('create', {
-    challengeId, uid, purpose: 'login', sessionId: 'login-session', consentVersion: 'consent-v2',
-    createdAt: Date.now(), expiresAt: Date.now() + 2 * 60 * 1000,
-  });
-  assert.equal(response.status, 200);
-  response = await request('credentials', { uid, purpose: 'registration' });
-  assert.equal(response.status, 403);
-  response = await request('credentials', { uid, purpose: 'login' });
-  assert.equal(response.status, 200);
-});

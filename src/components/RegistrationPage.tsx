@@ -1,11 +1,10 @@
 import React, { useState } from 'react';
-import { createUserWithEmailAndPassword, sendEmailVerification, signOut, updateProfile, type User } from 'firebase/auth';
+import { createUserWithEmailAndPassword, sendEmailVerification, signOut, updateProfile } from 'firebase/auth';
 import { ArrowLeft, Eye, EyeOff, UserPlus, MailCheck } from 'lucide-react';
 import { auth, staffAuthPersistenceReady, createSIPANDUUserProfile } from '../lib/firebase';
 import { publicAssetUrl } from '../lib/publicAssets';
 import { REGISTRATION_RECOVERY_NOTICE, shouldOfferRegistrationRecovery } from '../lib/registrationRecovery';
-import { registerSelfServiceMemberWithLiveness } from '../lib/livenessRegistration';
-import { LivenessRegistrationStep } from './LivenessRegistrationStep';
+import { registerSelfServiceMember } from '../lib/teamRegistration';
 
 interface RegistrationPageProps {
   onBack: (email?: string, notice?: string) => void;
@@ -22,7 +21,6 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({ onBack }) =>
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [completed, setCompleted] = useState(false);
   const [canResumeRegistration, setCanResumeRegistration] = useState(false);
-  const [livenessUser, setLivenessUser] = useState<User | null>(null);
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -52,9 +50,11 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({ onBack }) =>
         noHp: '',
         photoUrl: '',
       });
-      // The Firebase identity must exist before the Worker can bind a challenge to its UID.
-      // Registration is recorded only after the user completes the server-verified liveness step.
-      setLivenessUser(credential.user);
+      await registerSelfServiceMember(credential.user);
+      await sendEmailVerification(credential.user);
+      await signOut(auth);
+      setEmail(credential.user.email || normalizedEmail);
+      setCompleted(true);
       return;
     } catch (caught) {
       const code = (caught as { code?: string })?.code;
@@ -80,33 +80,6 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({ onBack }) =>
       setIsSubmitting(false);
     }
   };
-
-  const handleLivenessProof = async (proofToken: string) => {
-    if (!livenessUser) throw new Error('Sesi pendaftaran tidak ditemukan. Masuk kembali untuk melanjutkan.');
-    await registerSelfServiceMemberWithLiveness(livenessUser, proofToken);
-    await sendEmailVerification(livenessUser);
-    await signOut(auth);
-    setEmail(livenessUser.email || email.trim().toLowerCase());
-    setLivenessUser(null);
-    setCompleted(true);
-  };
-
-  const handleLivenessCancel = async () => {
-    const registeredEmail = livenessUser?.email || email.trim().toLowerCase();
-    try { await signOut(auth); } catch { /* account remains recoverable through login */ }
-    setLivenessUser(null);
-    onBack(registeredEmail, 'Pendaftaran belum selesai. Masuk kembali menggunakan email dan kata sandi yang sama untuk melanjutkan verifikasi wajah.');
-  };
-
-  if (livenessUser) {
-    return (
-      <LivenessRegistrationStep
-        user={livenessUser}
-        onProof={handleLivenessProof}
-        onCancel={() => void handleLivenessCancel()}
-      />
-    );
-  }
 
   return (
     <div className="relative flex min-h-screen w-full items-center justify-center overflow-x-hidden px-3 py-5 text-slate-800">
