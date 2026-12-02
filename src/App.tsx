@@ -1,13 +1,11 @@
 import React, { lazy, Suspense, useState, useEffect, useRef, useCallback } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { App as CapacitorApp } from '@capacitor/app';
-import { PPKSRecord, ProfileUser, AppSettings, PPKSServiceStatus, SecurityAuditEntry } from './types';
+import { PPKSRecord, ProfileUser, AppSettings, PPKSServiceStatus } from './types';
 import { importLazyModuleWithRecovery } from './lib/lazyImportRecovery';
 import { initialPPKSList, initialProfileUser, initialAppSettings, isLegacySamplePPKS } from './data/initialData';
 import { LoginPage } from './components/LoginPage';
 import { StageOneRespondentPage } from './components/StageOneRespondentPage';
-import { DirectMessageView } from './components/DirectMessageView';
-import { RespondentDirectMessagePage } from './components/RespondentDirectMessagePage';
 import { Header } from './components/Header';
 import { isBiometricLockEnabled } from './lib/biometricLock';
 import { BottomNav } from './components/BottomNav';
@@ -31,13 +29,10 @@ const GoogleWorkspaceModal = lazyWithRecovery('GoogleWorkspaceModal', () => impo
 const SIPANDUAICopilot = lazyWithRecovery('SIPANDUAICopilot', () => import('./components/SIPANDUAICopilot').then((module) => ({ default: module.SIPANDUAICopilot })));
 const ServiceCenterView = lazyWithRecovery('ServiceCenterView', () => import('./components/ServiceCenterView').then((module) => ({ default: module.ServiceCenterView })));
 const RegionalIntelligenceView = lazyWithRecovery('RegionalIntelligenceView', () => import('./components/RegionalIntelligenceView').then((module) => ({ default: module.RegionalIntelligenceView })));
-const ProgramPerformanceView = lazyWithRecovery('ProgramPerformanceView', () => import('./components/ProgramPerformanceView').then((module) => ({ default: module.ProgramPerformanceView })));
-const FieldAssistanceView = lazyWithRecovery('FieldAssistanceView', () => import('./components/FieldAssistanceView').then((module) => ({ default: module.FieldAssistanceView })));
-const SecurityAuditView = lazyWithRecovery('SecurityAuditView', () => import('./components/SecurityAuditView').then((module) => ({ default: module.SecurityAuditView })));
 const TeamRegistrationAdminView = lazyWithRecovery('TeamRegistrationAdminView', () => import('./components/TeamRegistrationAdminView').then((module) => ({ default: module.TeamRegistrationAdminView })));
 import { onAuthStateChanged, signOut, getIdTokenResult } from 'firebase/auth';
 import { SIPANDU_AI_WORKER_URL } from './lib/sipanduAI';
-import { auth, getAccessToken, savePPKSToFirestore, saveIntegratedAssessmentToFirestore, syncPPKSCollectionFromSpreadsheet, googleLogout, subscribeToPPKSChanges, subscribeToPPKSServiceStatus, savePPKSServiceUpdate, subscribeToFieldVisits, createFieldVisit, subscribeToIntegratedAssessmentAnswers, fetchSecurityAuditActivity, saveStageOneIntakeToFirestore, subscribeToStageOneIntake, staffAuthPersistenceReady, isWorkspaceAccountConnected, invalidateAccessToken, getSIPANDUUserProfile, saveSIPANDUUserProfile } from './lib/firebase';
+import { auth, getAccessToken, savePPKSToFirestore, saveIntegratedAssessmentToFirestore, syncPPKSCollectionFromSpreadsheet, googleLogout, subscribeToPPKSChanges, subscribeToPPKSServiceStatus, savePPKSServiceUpdate, subscribeToIntegratedAssessmentAnswers, saveStageOneIntakeToFirestore, subscribeToStageOneIntake, staffAuthPersistenceReady, isWorkspaceAccountConnected, invalidateAccessToken, getSIPANDUUserProfile, saveSIPANDUUserProfile } from './lib/firebase';
 import { activateVerifiedTeamMember } from './lib/teamRegistration';
 import { ensureSIPANDUDatabaseSheet, extractSpreadsheetId, getLinkedSpreadsheetUrlForForm, getSpreadsheetMetadata, importPPKSFromSpreadsheet, upsertPPKSInSpreadsheet } from './lib/googleWorkspace';
 import { GOOGLE_SIPANDU_RESOURCES, SIPANDU_OWNER_WHATSAPP_PHONE } from './lib/googleSIPANDUResources';
@@ -508,14 +503,9 @@ function StaffApp() {
 
   // Defer parsing potentially large PPKS/photo data until Firebase confirms authorization.
   const [ppksList, setPpksList] = useState<PPKSRecord[]>([]);
-  const [fieldVisits, setFieldVisits] = useState<import('./types').FieldVisitRecord[]>([]);
-  const [fieldVisitError, setFieldVisitError] = useState('');
   const [serviceStatuses, setServiceStatuses] = useState<PPKSServiceStatus[]>([]);
   const [serviceStatusLoading, setServiceStatusLoading] = useState(true);
   const [serviceStatusError, setServiceStatusError] = useState('');
-  const [securityAuditEntries, setSecurityAuditEntries] = useState<SecurityAuditEntry[]>([]);
-  const [securityAuditLoading, setSecurityAuditLoading] = useState(false);
-  const [securityAuditError, setSecurityAuditError] = useState('');
   const [integratedAssessmentAnswers, setIntegratedAssessmentAnswers] = useState<IntegratedAssessmentAnswersById>({});
   // A separate feed for submissions made through the stage-one Form link/barcode.
   // This state must never be populated from googleSpreadsheetSourceUrl.
@@ -1418,48 +1408,6 @@ function StaffApp() {
       .catch((error) => console.warn('SIPANDU could not synchronize local follow-up reminders:', error));
   }, [authReady, isAuthenticated, localCacheReady, serviceStatusLoading, serviceStatusError, currentUserRole, currentUserUid, serviceStatuses, isSettingsOpen]);
 
-  useEffect(() => {
-    if (!authReady || !isAuthenticated || !localCacheReady || !['owner', 'supervisor', 'pendamping'].includes(currentUserRole)) {
-      setFieldVisits([]);
-      return;
-    }
-    let active = true;
-    let unsubscribe: (() => void) | undefined;
-    try {
-      unsubscribe = subscribeToFieldVisits(currentUserRole, currentUserUid, (visits) => {
-        if (active) { setFieldVisits(visits); setFieldVisitError(''); }
-      }, (error) => { if (active) setFieldVisitError(error.message); });
-    } catch (error) {
-      setFieldVisitError(error instanceof Error ? error.message : String(error));
-    }
-    return () => { active = false; unsubscribe?.(); };
-  }, [authReady, isAuthenticated, localCacheReady, currentUserRole, currentUserUid]);
-
-  // Load the security audit only when an authorized manager opens its menu.
-  useEffect(() => {
-    if (activeTab !== 'security-audit') return;
-    if (!authReady || !isAuthenticated || !['owner', 'supervisor'].includes(currentUserRole)) {
-      setSecurityAuditEntries([]);
-      setSecurityAuditError('Akses Pusat Audit tidak tersedia untuk akun ini.');
-      setSecurityAuditLoading(false);
-      return;
-    }
-    let active = true;
-    setSecurityAuditLoading(true);
-    setSecurityAuditError('');
-    void fetchSecurityAuditActivity()
-      .then((entries) => {
-        if (active) setSecurityAuditEntries(entries);
-      })
-      .catch((error) => {
-        if (active) setSecurityAuditError(error instanceof Error ? error.message : String(error));
-      })
-      .finally(() => {
-        if (active) setSecurityAuditLoading(false);
-      });
-    return () => { active = false; };
-  }, [activeTab, authReady, isAuthenticated, currentUserRole]);
-
   // Realtime Firestore sync: apply cloud edits to records already in the selected
   // source roster. This prevents stale Firestore-only rows from reappearing after
   // Google Sheets has identified the current master roster. No automatic writes/deletes.
@@ -2026,13 +1974,10 @@ function StaffApp() {
   // Part 2: DASHBOARD
   const isImmersiveDashboard = [
     'database-ppks',
-    'direct-message',
     'asesmen',
     'from-asesmen-terintegrasi',
     'dokumen',
     'layanan-ppks',
-    'pendampingan-lapangan',
-    'security-audit',
   ].includes(activeTab);
 
   return (
@@ -2104,21 +2049,9 @@ function StaffApp() {
             />
           )}
 
-          {activeTab === 'pendampingan-lapangan' && (
-            <FieldAssistanceView
-              ppksList={ppksList}
-              visits={fieldVisits}
-              currentUserUid={currentUserUid}
-              currentUserRole={currentUserRole}
-              error={fieldVisitError}
-              onCreateVisit={createFieldVisit}
-            />
-          )}
 
           {activeTab === 'intelijen-wilayah' && <RegionalIntelligenceView ppksList={ppksList} />}
-          {activeTab === 'security-audit' && <SecurityAuditView entries={securityAuditEntries} loading={securityAuditLoading} error={securityAuditError} currentUserRole={currentUserRole} />}
           {activeTab === 'pendaftaran-tim' && <TeamRegistrationAdminView currentUserRole={currentUserRole} />}
-          {activeTab === 'laporan-kinerja' && <ProgramPerformanceView ppksList={ppksList} serviceStatuses={serviceStatuses} visits={fieldVisits} />}
 
           {activeTab === 'database-ppks' && (
             <DatabasePpksView
@@ -2127,14 +2060,6 @@ function StaffApp() {
             />
           )}
 
-          {activeTab === 'direct-message' && (
-            <DirectMessageView
-              ppksList={ppksList}
-              serviceStatuses={serviceStatuses}
-              currentUserUid={currentUserUid}
-              currentUserRole={currentUserRole}
-            />
-          )}
 
           {activeTab === 'asesmen' && (
             <AsesmenView
@@ -2253,11 +2178,10 @@ function StaffApp() {
 }
 
 
-/** Public respondent flow: the shareable URL bypasses the staff dashboard and login. */
+/** Public intake flow: the shareable URL opens the stage-one respondent form. */
 export default function App() {
   if (typeof window !== 'undefined') {
     const mode = new URLSearchParams(window.location.search).get('mode');
-    if (mode === 'direct-message') return <RespondentDirectMessagePage />;
     if (mode === 'asesmen-tahap-awal') return <StageOneRespondentPage />;
   }
   return <StaffApp />;
