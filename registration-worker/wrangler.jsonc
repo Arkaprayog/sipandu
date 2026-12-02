@@ -21,7 +21,15 @@
       "FIREBASE_AUTH_API_KEY"
     ]
   },
-  "durable_objects": {\n    "bindings": [\n      {\n        "name": "LIVENESS_CHALLENGES",\n        "class_name": "LivenessChallengeStore"\n      }\n    ]\n  },\n  "migrations": [
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "LIVENESS_CHALLENGES",
+        "class_name": "LivenessChallengeStore"
+      }
+    ]
+  },
+  "migrations": [
     {
       "tag": "v1-liveness-challenge-store",
       "new_sqlite_classes": [
