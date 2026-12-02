@@ -1,7 +1,7 @@
 /** Validate optional ISO calendar dates used by SIPANDU service records. */
 export function isValidCalendarDate(value: string): boolean {
   if (value === '') return true;
-  const match = /^(\\d{4})-(\\d{2})-(\\d{2})$/.exec(value);
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   if (!match) return false;
 
   const year = Number(match[1]);
