@@ -414,138 +414,16 @@ service cloud.firestore {
         && request.resource.data.createdAt == request.time;
       allow update, delete: if false;
     }
-    // Append-only field visit notes. A pendamping sees and creates only visits
-    // assigned to their UID; supervisors/owners may assign and monitor visits.
+    // Retired module: keep legacy field-visit documents stored, but deny client access.
     match /fieldVisits/{visitId} {
-      allow read: if canWritePpks()
-        || (hasRole('pendamping') && resource.data.assignedToUid == request.auth.uid);
-      allow create: if isStaff()
-        && request.resource.data.keys().hasAll([
-          'id', 'ppksId', 'visitDate', 'visitType', 'outcome', 'summary',
-          'nextAction', 'followUpAt', 'assignedToUid', 'createdByUid', 'createdAt'
-        ])
-        && request.resource.data.keys().hasOnly([
-          'id', 'ppksId', 'visitDate', 'visitType', 'outcome', 'summary',
-          'nextAction', 'followUpAt', 'assignedToUid', 'createdByUid', 'createdAt'
-        ])
-        && request.resource.data.id == visitId
-        && request.resource.data.ppksId is string
-        && request.resource.data.ppksId.size() > 0
-        && request.resource.data.ppksId.size() <= 150
-        && validServiceDate(request.resource.data.visitDate)
-        && request.resource.data.visitDate.size() == 10
-        && request.resource.data.visitType in [
-          'kunjungan-rumah', 'kunjungan-faskes', 'pendampingan-sosial',
-          'monitoring-bantuan', 'koordinasi-rujukan'
-        ]
-        && request.resource.data.outcome in [
-          'selesai', 'perlu-tindak-lanjut', 'tidak-bertemu', 'dijadwalkan-ulang'
-        ]
-        && request.resource.data.summary is string
-        && request.resource.data.summary.size() >= 3
-        && request.resource.data.summary.size() <= 3000
-        && request.resource.data.nextAction is string
-        && request.resource.data.nextAction.size() <= 1200
-        && validServiceDate(request.resource.data.followUpAt)
-        && (request.resource.data.followUpAt == ''
-          || request.resource.data.nextAction.size() > 0)
-        && request.resource.data.assignedToUid is string
-        && request.resource.data.assignedToUid.size() > 0
-        && request.resource.data.assignedToUid.size() <= 128
-        && request.resource.data.createdByUid == request.auth.uid
-        && request.resource.data.createdAt == request.time
-        && (canWritePpks() || request.resource.data.assignedToUid == request.auth.uid);
-      allow update, delete: if false;
+      allow read, write: if false;
     }
 
-    // Direct Message uses server-issued respondent custom claims. The claim
-    // binds one authenticated respondent UID to exactly one stable PPKS document ID.
-    // No client can create/change this identity mapping or enumerate conversations.
-    function isDirectMessageRespondent(ppksId) {
-      return signedIn()
-        && request.auth.token.role == 'responden'
-        && request.auth.token.ppksId == ppksId;
-    }
-
-    function hasDirectMessageAssignment(ppksId) {
-      let statusPath = /databases/$(database)/documents/ppksServiceStatus/$(ppksId);
-      return hasRole('pendamping')
-        && exists(statusPath)
-        && get(statusPath).data.assignedToUid == request.auth.uid;
-    }
-
-    function canAccessDirectMessage(ppksId) {
-      return canWritePpks()
-        || hasDirectMessageAssignment(ppksId)
-        || isDirectMessageRespondent(ppksId);
-    }
-
-    function expectedDirectMessageStaffUids(ppksId) {
-      let statusPath = /databases/$(database)/documents/ppksServiceStatus/$(ppksId);
-      return exists(statusPath)
-        && get(statusPath).data.assignedToUid is string
-        && get(statusPath).data.assignedToUid.size() > 0
-        ? [get(statusPath).data.assignedToUid]
-        : [];
-    }
-
-    match /conversations/{ppksId} {
-      // Direct get is constrained by the stable PPKS path ID. Listing the
-      // collection is denied so respondents cannot enumerate the roster.
-      allow get: if canAccessDirectMessage(ppksId);
-      allow list: if false;
-
-      // A conversation is created only by authorized staff. Pendamping must
-      // already be assigned in the server-managed service-status document.
-      allow create: if request.resource.data.keys().hasAll([
-          'respondentId', 'assignedStaffUids', 'createdAt'
-        ])
-        && request.resource.data.keys().hasOnly([
-          'respondentId', 'assignedStaffUids', 'createdAt'
-        ])
-        && request.resource.data.respondentId == ppksId
-        && request.resource.data.respondentId is string
-        && request.resource.data.respondentId.size() > 0
-        && request.resource.data.respondentId.size() <= 150
-        && request.resource.data.assignedStaffUids is list
-        && request.resource.data.assignedStaffUids.size() <= 1
-        && request.resource.data.createdAt == request.time
-        && (
-          ((canWritePpks() || hasDirectMessageAssignment(ppksId))
-            && request.resource.data.assignedStaffUids == expectedDirectMessageStaffUids(ppksId))
-          || (isDirectMessageRespondent(ppksId) && request.resource.data.assignedStaffUids == [])
-        );
-
-      // Only an owner/supervisor can rebind the conversation after a legitimate
-      // reassignment already saved in ppksServiceStatus. Other metadata is immutable.
-      allow update: if canWritePpks()
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['assignedStaffUids'])
-        && request.resource.data.assignedStaffUids is list
-        && request.resource.data.assignedStaffUids.size() <= 1
-        && request.resource.data.assignedStaffUids == expectedDirectMessageStaffUids(ppksId);
-      allow delete: if false;
-
+    // Retired Direct Message module: preserve old documents without client access.
+    match /conversations/{conversationId} {
+      allow read, write: if false;
       match /messages/{messageId} {
-        allow get, list: if canAccessDirectMessage(ppksId)
-          && exists(/databases/$(database)/documents/conversations/$(ppksId));
-
-        // Text-only, append-only messages. The server timestamp and sender UID
-        // are verified by Rules; clients cannot edit/delete or impersonate.
-        allow create: if canAccessDirectMessage(ppksId)
-          && exists(/databases/$(database)/documents/conversations/$(ppksId))
-          && request.resource.data.keys().hasAll([
-            'senderUid', 'body', 'type', 'createdAt'
-          ])
-          && request.resource.data.keys().hasOnly([
-            'senderUid', 'body', 'type', 'createdAt'
-          ])
-          && request.resource.data.senderUid == request.auth.uid
-          && request.resource.data.body is string
-          && request.resource.data.body.size() >= 1
-          && request.resource.data.body.size() <= 4000
-          && request.resource.data.type == 'text'
-          && request.resource.data.createdAt == request.time;
-        allow update, delete: if false;
+        allow read, write: if false;
       }
     }
 

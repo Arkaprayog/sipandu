@@ -7,24 +7,16 @@ import {
   FolderArchive,
   HandHeart,
   MapPinned,
-  Footprints,
-  ChartNoAxesCombined,
-  ShieldCheck,
-  MessageCircle,
 } from 'lucide-react';
 
 export type TabKey =
   | 'beranda'
   | 'database-ppks'
-  | 'direct-message'
   | 'asesmen'
   | 'from-asesmen-terintegrasi'
   | 'dokumen'
   | 'layanan-ppks'
   | 'intelijen-wilayah'
-  | 'pendampingan-lapangan'
-  | 'laporan-kinerja'
-  | 'security-audit'
   | 'pendaftaran-tim';
 
 interface BottomNavProps {
@@ -45,11 +37,6 @@ export const BottomNav: React.FC<BottomNavProps> = ({ activeTab, onSelectTab, cu
       key: 'database-ppks',
       label: 'DATABASE PPKS',
       icon: <Users className="w-4 h-4 md:w-5 md:h-5" />,
-    },
-    {
-      key: 'direct-message',
-      label: 'DIRECT MESSAGE',
-      icon: <MessageCircle className="w-4 h-4 md:w-5 md:h-5" />,
     },
     {
       key: 'asesmen',
@@ -77,21 +64,6 @@ export const BottomNav: React.FC<BottomNavProps> = ({ activeTab, onSelectTab, cu
       icon: <MapPinned className="w-4 h-4 md:w-5 md:h-5" />,
     },
     {
-      key: 'pendampingan-lapangan',
-      label: 'PENDAMPINGAN',
-      icon: <Footprints className="w-4 h-4 md:w-5 md:h-5" />,
-    },
-    {
-      key: 'laporan-kinerja',
-      label: 'LAPORAN',
-      icon: <ChartNoAxesCombined className="w-4 h-4 md:w-5 md:h-5" />,
-    },
-    {
-      key: 'security-audit',
-      label: 'KEAMANAN & AUDIT',
-      icon: <ShieldCheck className="w-4 h-4 md:w-5 md:h-5" />,
-    },
-    {
       key: 'pendaftaran-tim',
       label: 'PENDAFTARAN TIM',
       icon: <Users className="w-4 h-4 md:w-5 md:h-5" />,
@@ -102,7 +74,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({ activeTab, onSelectTab, cu
     <nav className="app-nav-bar fixed bottom-0 left-0 right-0 z-30 bg-[#0d180f]/95 border-t border-rose-500/40 shadow-[0_-4px_25px_rgba(244,63,94,0.18)] select-none">
       <div className="max-w-7xl mx-auto px-2 md:px-6">
         <div className="flex items-center justify-between gap-0.5 sm:gap-1 md:justify-center md:gap-3 py-2 overflow-visible no-scrollbar">
-          {tabs.filter((tab) => tab.key !== 'security-audit' || ['owner', 'supervisor'].includes(currentUserRole)).filter((tab) => tab.key !== 'pendaftaran-tim' || canManageTeamRegistrations).map((tab, index, visibleTabs) => {
+          {tabs.filter((tab) => tab.key !== 'pendaftaran-tim' || canManageTeamRegistrations).map((tab, index, visibleTabs) => {
             const isActive = activeTab === tab.key;
             const labelAlignment = index < 3
               ? 'left-0'
